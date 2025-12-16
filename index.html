@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>蛋仔小遊戲</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 確保 body 和 html 佔滿整個視窗 */
+        html, body {
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+        }
+
+        /* 隱藏預設的畫布邊框 */
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #aed9e0, #88b7d5); /* 天空漸變背景 */
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center p-4 sm:p-8">
+
+    <!-- 遊戲容器 -->
+    <div class="bg-white rounded-3xl shadow-xl overflow-hidden p-6 w-full max-w-lg md:max-w-xl lg:max-w-2xl">
+        <h1 class="text-3xl sm:text-4xl font-bold text-center text-gray-800 mb-4">蛋仔派對 - 練習場 (更刺激!)</h1>
+        <p class="text-center text-gray-600 mb-6">使用鍵盤左右鍵控制移動，空白鍵跳躍。尋找閃電圖標獲得**加速**！</p>
+        <div class="relative w-full h-96 sm:h-[400px] lg:h-[500px]">
+            <!-- 遊戲畫布 -->
+            <canvas id="gameCanvas" class="rounded-2xl border-4 border-gray-200"></canvas>
+            
+            <!-- 遊戲訊息疊加層 -->
+            <div id="messageOverlay" class="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center transition-opacity duration-300 opacity-0 pointer-events-none">
+                <div class="text-center text-white p-4 rounded-xl">
+                    <h2 id="messageText" class="text-2xl font-bold mb-2"></h2>
+                    <p id="finalScore" class="text-lg mb-4"></p>
+                    <button id="restartButton" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-full mt-4 shadow-lg transition-all transform hover:scale-105">重新開始</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 遊戲變數初始化
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // 螢幕大小調整
+        function resizeCanvas() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // 遊戲狀態
+        let gameState = {
+            player: {
+                x: canvas.width / 2,
+                y: 0,
+                width: 40,
+                height: 50,
+                speed: 5,
+                velocityX: 0,
+                velocityY: 0,
+                jumpForce: -12, 
+                isGrounded: false,
+                isBoosted: false, // NEW: 是否加速
+                boostTimer: 0, // NEW: 加速計時器
+                boostDuration: 3000 // NEW: 加速持續時間 (3 秒)
+            },
+            platforms: [],
+            boosts: [], // NEW: 加速道具列表
+            score: 0,
+            gameRunning: true,
+            cameraY: 0,
+            difficultyMultiplier: 1
+        };
+
+        // 鍵盤控制
+        const keys = {
+            left: false,
+            right: false
+        };
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft') keys.left = true;
+            if (e.key === 'ArrowRight') keys.right = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft') keys.left = false;
+            if (e.key === 'ArrowRight') keys.right = false;
+        });
+
+        document.addEventListener('keypress', (e) => {
+            if (e.key === ' ' && gameState.player.isGrounded) {
+                 gameState.player.velocityY = gameState.player.jumpForce * gameState.difficultyMultiplier;
+                 gameState.player.isGrounded = false;
+            }
+        });
+
+        // 觸控控制
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touchX = e.touches[0].clientX;
+            const canvasRect = canvas.getBoundingClientRect();
+            if (touchX < canvasRect.left + canvasRect.width / 2) {
+                keys.left = true;
+            } else {
+                keys.right = true;
+            }
+            if (gameState.player.isGrounded) {
+                 gameState.player.velocityY = gameState.player.jumpForce * gameState.difficultyMultiplier;
+                 gameState.player.isGrounded = false;
+            }
+        });
+
+        canvas.addEventListener('touchend', (e) => {
+            keys.left = false;
+            keys.right = false;
+        });
+        
+        // 繪製蛋仔角色 (更可愛的蛋仔造型)
+        function drawPlayer() {
+            ctx.save();
+            ctx.translate(gameState.player.x, gameState.player.y - gameState.cameraY);
+            
+            const radius = gameState.player.width / 2;
+            const isBoosted = gameState.player.isBoosted && Math.floor(gameState.player.boostTimer / 100) % 2 === 0;
+
+            // --- 1. 身體陰影和漸變 (Q 彈效果) ---
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+            ctx.shadowBlur = 8;
+            ctx.shadowOffsetY = 4;
+
+            const gradient = ctx.createRadialGradient(0, 0, 5, 0, 0, radius);
+            if (isBoosted) {
+                 // 加速時閃爍亮金色
+                 gradient.addColorStop(0, '#ffe500'); 
+                 gradient.addColorStop(1, '#ff8c00'); 
+            } else {
+                 gradient.addColorStop(0, '#fff49c'); // 淺黃
+                 gradient.addColorStop(1, '#ffc700'); // 深黃
+            }
+            
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 重設陰影
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
+
+
+            // --- 2. 眼睛和嘴巴 ---
+            // 眼睛
+            ctx.fillStyle = '#333';
+            const eyeY = -radius * 0.3;
+            const eyeX = radius * 0.3;
+            ctx.beginPath();
+            ctx.arc(-eyeX, eyeY, 3, 0, Math.PI * 2);
+            ctx.arc(eyeX, eyeY, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 嘴巴 (微笑)
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, radius * 0.2, 8, 0, Math.PI); // 簡單的微笑弧線
+            ctx.stroke();
+
+            // --- 3. 腮紅 ---
+            ctx.fillStyle = 'rgba(255, 100, 100, 0.5)'; // 粉紅色半透明
+            const blushY = radius * 0.1;
+            const blushXOffset = radius * 0.5;
+            ctx.beginPath();
+            ctx.arc(-blushXOffset, blushY, 5, 0, Math.PI * 2);
+            ctx.arc(blushXOffset, blushY, 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // --- 4. 小手 (肢體) ---
+            ctx.fillStyle = isBoosted ? '#ff8c00' : '#ffc700'; // 與身體同色或加速色
+            const handY = radius * 0.4;
+            const handSize = 10;
+            
+            // 左手
+            ctx.beginPath();
+            ctx.arc(-radius - 5, handY, handSize / 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 右手
+            ctx.beginPath();
+            ctx.arc(radius + 5, handY, handSize / 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // --- 5. 小腳 (模擬著地時) ---
+            if (gameState.player.isGrounded) {
+                 ctx.fillStyle = '#9b59b6'; // 紫色鞋子
+                 const footWidth = 12;
+                 const footHeight = 8;
+                 ctx.beginPath();
+                 ctx.roundRect(-footWidth, radius - 2, footWidth * 2, footHeight, 4);
+                 ctx.fill();
+            }
+
+            ctx.restore();
+        }
+        
+        // 繪製加速道具
+        function drawBoosts() {
+            gameState.boosts.forEach(boost => {
+                ctx.save();
+                ctx.translate(boost.x, boost.y - gameState.cameraY);
+                
+                // 畫一個閃電圖標 (簡單形狀)
+                ctx.fillStyle = '#f1c40f'; // 金黃色
+                ctx.beginPath();
+                // 閃電形狀
+                ctx.moveTo(0, -10);
+                ctx.lineTo(10, 5);
+                ctx.lineTo(0, 5);
+                ctx.lineTo(0, 15);
+                ctx.lineTo(-10, 0);
+                ctx.lineTo(0, 0);
+                ctx.closePath();
+                ctx.fill();
+
+                // 畫邊框
+                ctx.strokeStyle = '#e67e22';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.restore();
+            });
+        }
+
+        // 產生平台
+        function createPlatforms() {
+            // 初始平台
+            gameState.platforms.push({
+                x: (canvas.width / 2) - 50,
+                y: canvas.height - 50,
+                width: 200,
+                height: 20,
+                isMoving: false,
+                isFalling: false,
+                fallTimer: null,
+                velocityX: 0,
+                hasHazard: false,
+                hazardType: null
+            });
+
+            // 隨機生成更多平台
+            for (let i = 0; i < 20; i++) {
+                // INCREASED DYNAMICS: 提高移動和掉落平台的機率
+                const isMoving = Math.random() < 0.4; // 0.3 -> 0.4
+                const isFalling = Math.random() < 0.3; // 0.2 -> 0.3
+                const hasHazard = Math.random() < 0.15; // 0.1 -> 0.15 (輕微增加尖刺)
+
+                gameState.platforms.push({
+                    x: Math.random() * (canvas.width * 0.7) + (canvas.width * 0.15), 
+                    y: canvas.height - 150 - (i * 80), 
+                    width: Math.random() * 50 + 100,
+                    height: 20,
+                    isMoving: isMoving,
+                    isFalling: isFalling,
+                    fallTimer: null,
+                    velocityX: isMoving ? (Math.random() > 0.5 ? 1 : -1) * (Math.random() * 1 + 1) : 0,
+                    hasHazard: hasHazard,
+                    hazardType: hasHazard ? 'spike' : null
+                });
+            }
+        }
+
+        createPlatforms();
+        
+        // 遊戲迴圈
+        function gameLoop() {
+            if (!gameState.gameRunning) return;
+
+            // 清除畫布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 更新玩家位置
+            let currentSpeed = gameState.player.speed * gameState.difficultyMultiplier;
+
+            // NEW: 加速效果
+            if (gameState.player.isBoosted) {
+                currentSpeed *= 1.8; // 增加 80% 速度，更難操控
+            }
+
+            gameState.player.x += keys.left ? -currentSpeed : keys.right ? currentSpeed : 0;
+            
+            // 邊界碰撞檢測
+            if (gameState.player.x < 0) gameState.player.x = 0;
+            if (gameState.player.x + gameState.player.width > canvas.width) gameState.player.x = canvas.width - gameState.player.width;
+
+            // 重力
+            gameState.player.velocityY += 0.5; // 重力加速度
+            gameState.player.y += gameState.player.velocityY;
+
+            // 鏡頭跟隨玩家
+            if (gameState.player.y < canvas.height / 2 && gameState.player.velocityY < 0) {
+                gameState.cameraY = gameState.player.y - canvas.height / 2;
+                
+                // 增加分數
+                gameState.score = Math.floor(Math.abs(gameState.cameraY) / 10);
+
+                // ACCELERATED DIFFICULTY: 難度曲線加快
+                // 以前 500 分提升 0.1 倍，現在 200 分就提升 0.1 倍
+                gameState.difficultyMultiplier = 1 + Math.floor(gameState.score / 200) * 0.1; 
+                if (gameState.difficultyMultiplier > 3) gameState.difficultyMultiplier = 3;
+            }
+
+            // NEW: 處理加速道具計時
+            if (gameState.player.isBoosted) {
+                // 每幀減少經過的時間，假設目標幀率約 60 FPS (1000/60 ≈ 16ms)
+                gameState.player.boostTimer -= 16; 
+                if (gameState.player.boostTimer <= 0) {
+                    gameState.player.isBoosted = false;
+                }
+            }
+
+
+            // 更新和繪製平台
+            gameState.platforms.forEach((platform, index) => {
+                // 平台移動
+                if (platform.isMoving) {
+                    platform.x += platform.velocityX * gameState.difficultyMultiplier;
+                    if (platform.x < 0 || platform.x + platform.width > canvas.width) {
+                        platform.velocityX *= -1;
+                    }
+                }
+                
+                // 平台掉落
+                if (platform.fallTimer !== null) {
+                    platform.y += 5; // 掉落速度
+                }
+
+                // 碰撞檢測
+                if (
+                    gameState.player.x + gameState.player.width / 2 > platform.x &&
+                    gameState.player.x + gameState.player.width / 2 < platform.x + platform.width &&
+                    gameState.player.y + gameState.player.height > platform.y &&
+                    gameState.player.y + gameState.player.height < platform.y + platform.height + 10 &&
+                    gameState.player.velocityY >= 0
+                ) {
+                    gameState.player.y = platform.y - gameState.player.height;
+                    gameState.player.velocityY = 0;
+                    gameState.player.isGrounded = true;
+
+                    if (platform.isFalling && platform.fallTimer === null) {
+                        platform.fallTimer = Date.now();
+                        setTimeout(() => {
+                           // 標記為可移除
+                           platform.isFalling = false;
+                           platform.isMoving = false;
+                           platform.velocityX = 0;
+                        }, 1000); // 1 秒後開始掉落
+                    }
+                }
+
+                // 繪製平台 (新版，帶有漸變和圓角)
+                let platformColor = '#654321';
+                let shadowColor = 'rgba(0, 0, 0, 0.2)';
+
+                if (platform.isFalling && platform.fallTimer !== null) {
+                    const timeElapsed = Date.now() - platform.fallTimer;
+                    const flicker = Math.floor(timeElapsed / 100) % 2;
+                    if (flicker === 0) {
+                        platformColor = '#808080'; // 灰色
+                        shadowColor = 'rgba(0, 0, 0, 0.1)';
+                    }
+                } else if (platform.isFalling) {
+                    platformColor = '#d35400'; // 橘色警告
+                }
+
+                const gradient = ctx.createLinearGradient(platform.x, 0, platform.x + platform.width, 0);
+                gradient.addColorStop(0, platformColor);
+                gradient.addColorStop(1, '#8b4513'); // 深棕色
+
+                ctx.save();
+                ctx.shadowColor = shadowColor;
+                ctx.shadowBlur = 5;
+                ctx.shadowOffsetY = 3;
+
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.roundRect(platform.x, platform.y - gameState.cameraY, platform.width, platform.height, 5);
+                ctx.fill();
+
+                ctx.restore();
+
+                // 繪製尖刺
+                if (platform.hasHazard) {
+                    ctx.save();
+                    ctx.fillStyle = '#e74c3c'; // 紅色
+                    ctx.beginPath();
+                    ctx.moveTo(platform.x + platform.width / 2, platform.y - gameState.cameraY);
+                    ctx.lineTo(platform.x + platform.width / 2 - 10, platform.y + platform.height - gameState.cameraY);
+                    ctx.lineTo(platform.x + platform.width / 2 + 10, platform.y + platform.height - gameState.cameraY);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+
+                    // 尖刺碰撞檢測
+                    if (
+                        gameState.player.x + gameState.player.width / 2 > platform.x + platform.width / 2 - 10 &&
+                        gameState.player.x + gameState.player.width / 2 < platform.x + platform.width / 2 + 10 &&
+                        gameState.player.y + gameState.player.height / 2 > platform.y - gameState.cameraY &&
+                        gameState.player.y + gameState.player.height / 2 < platform.y + platform.height - gameState.cameraY
+                    ) {
+                        endGame("你碰到尖刺了！", gameState.score);
+                    }
+                }
+            });
+            
+            // NEW: 道具碰撞檢測
+            gameState.boosts.forEach((boost, index) => {
+                 // 簡化圓形碰撞檢測
+                 if (
+                    gameState.player.x < boost.x + boost.radius &&
+                    gameState.player.x + gameState.player.width > boost.x - boost.radius &&
+                    gameState.player.y < boost.y - gameState.cameraY + boost.radius &&
+                    gameState.player.y + gameState.player.height > boost.y - gameState.cameraY - boost.radius
+                 ) {
+                     // 吃到道具
+                     gameState.player.isBoosted = true;
+                     gameState.player.boostTimer = gameState.player.boostDuration;
+                     gameState.boosts.splice(index, 1); // 移除道具
+                     // 讓蛋仔向上彈跳一點，增加獲得道具的滿足感
+                     gameState.player.velocityY = gameState.player.jumpForce / 2;
+                 }
+            });
+
+            // 掉落到遊戲結束
+            if (gameState.player.y > gameState.cameraY + canvas.height) {
+                endGame("你掉下去了！", gameState.score);
+            }
+            
+            // 移除看不見的平台和道具
+            gameState.platforms = gameState.platforms.filter(p => p.y - gameState.cameraY < canvas.height + 100);
+            gameState.boosts = gameState.boosts.filter(b => b.y - gameState.cameraY < canvas.height + 100);
+
+            // 生成新的平台
+            const topPlatformY = gameState.platforms.reduce((min, p) => Math.min(min, p.y), Infinity);
+            if (topPlatformY - gameState.cameraY > -100) {
+                 const isMoving = Math.random() < 0.4;
+                 const isFalling = Math.random() < 0.3;
+                 const hasHazard = Math.random() < 0.15;
+                 gameState.platforms.push({
+                     x: Math.random() * (canvas.width * 0.7) + (canvas.width * 0.15),
+                     y: topPlatformY - (Math.random() * 30 + 60), 
+                     width: Math.random() * 50 + 100,
+                     height: 20,
+                     isMoving: isMoving,
+                     isFalling: isFalling,
+                     fallTimer: null,
+                     velocityX: isMoving ? (Math.random() > 0.5 ? 1 : -1) * (Math.random() * 1 + 1) : 0,
+                     hasHazard: hasHazard,
+                     hazardType: hasHazard ? 'spike' : null
+                 });
+                 
+                 // NEW: 隨機生成加速道具 (稀有)
+                 if (Math.random() < 0.05) { 
+                     gameState.boosts.push({
+                         x: Math.random() * (canvas.width * 0.7) + (canvas.width * 0.15),
+                         y: topPlatformY - (Math.random() * 30 + 60),
+                         radius: 15
+                     });
+                 }
+            }
+
+            drawBoosts(); // 繪製道具
+            drawPlayer();
+            
+            // 繪製分數 (增加顯示加速狀態)
+            ctx.fillStyle = '#444';
+            ctx.font = '24px Inter';
+            let scoreText = `分數: ${gameState.score}`;
+            
+            if (gameState.player.isBoosted) {
+                 // 如果加速中，讓分數顯示為橘色且有提示
+                 scoreText += ` (加速中! ${Math.ceil(gameState.player.boostTimer / 1000)}s)`;
+                 ctx.fillStyle = '#e67e22'; 
+            } else {
+                 ctx.fillStyle = '#444';
+            }
+            
+            ctx.fillText(scoreText, 10, 30);
+
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 結束遊戲函式
+        function endGame(message, score) {
+            gameState.gameRunning = false;
+            const messageOverlay = document.getElementById('messageOverlay');
+            const messageText = document.getElementById('messageText');
+            const finalScore = document.getElementById('finalScore');
+            messageText.innerText = message;
+            finalScore.innerText = `最終分數: ${score}`;
+            messageOverlay.classList.remove('opacity-0', 'pointer-events-none');
+        }
+
+        // 重新開始遊戲
+        document.getElementById('restartButton').addEventListener('click', () => {
+            location.reload(); // 最簡單的重新開始方式
+        });
+
+        // 啟動遊戲
+        gameLoop();
+    </script>
+
+</body>
+</html>
